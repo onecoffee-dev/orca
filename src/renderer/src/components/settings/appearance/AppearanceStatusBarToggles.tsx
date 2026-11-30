@@ -1,10 +1,11 @@
-import React, { useState } from 'react'
+import React, { Fragment, useState } from 'react'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
 import type { StatusBarItem } from '../../../../../shared/ui-chrome/ui-chrome-types'
 import type { FeatureInteractionId } from '../../../../../shared/feature-education/interactions/feature-interaction-catalog'
 import { useTranslate } from '@/i18n/use-translate'
 import { SearchableSetting } from '../section-layout/SearchableSetting'
 import { SettingsSwitchRow } from '../form-controls/SettingsFormControls'
+import { StatusBarMemorySetting } from './StatusBarMemorySetting'
 import {
   AntigravityUsageDisclaimerDialog,
   enableAntigravityUsageMeter
@@ -48,13 +49,15 @@ export function AppearanceStatusBarToggles({
   settings,
   statusBarItems,
   toggleStatusBarItem,
-  recordFeatureInteraction
+  recordFeatureInteraction,
+  updateSettings
 }: {
   toggles: readonly StatusBarToggleEntry[]
   settings: GlobalSettings
   statusBarItems: readonly StatusBarItem[]
   toggleStatusBarItem: (id: StatusBarItem) => void
   recordFeatureInteraction: (feature: FeatureInteractionId) => void
+  updateSettings: (updates: Partial<GlobalSettings>) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const [antigravityDisclaimerOpen, setAntigravityDisclaimerOpen] = useState(false)
@@ -67,27 +70,31 @@ export function AppearanceStatusBarToggles({
           ? settings.antigravityUsageEnabled === true && statusBarItems.includes(toggle.id)
           : statusBarItems.includes(toggle.id)
         return (
-          <SearchableSetting
-            key={toggle.id}
-            title={toggle.title}
-            description={toggle.description}
-            keywords={toggle.keywords}
-          >
-            <SettingsSwitchRow
-              label={toggle.title}
-              description={toggle.toggleDescription}
-              checked={enabled}
-              onChange={() => {
-                if (isAntigravity && settings.antigravityUsageEnabled !== true) {
-                  setAntigravityDisclaimerOpen(true)
-                  return
-                }
-                recordStatusBarToggleInteraction(toggle.id, recordFeatureInteraction)
-                toggleStatusBarItem(toggle.id)
-              }}
-              ariaLabel={toggle.title}
-            />
-          </SearchableSetting>
+          <Fragment key={toggle.id}>
+            <SearchableSetting
+              title={toggle.title}
+              description={toggle.description}
+              keywords={toggle.keywords}
+            >
+              <SettingsSwitchRow
+                label={toggle.title}
+                description={toggle.toggleDescription}
+                checked={enabled}
+                onChange={() => {
+                  if (isAntigravity && settings.antigravityUsageEnabled !== true) {
+                    setAntigravityDisclaimerOpen(true)
+                    return
+                  }
+                  recordStatusBarToggleInteraction(toggle.id, recordFeatureInteraction)
+                  toggleStatusBarItem(toggle.id)
+                }}
+                ariaLabel={toggle.title}
+              />
+            </SearchableSetting>
+            {toggle.id === 'resource-usage' && enabled ? (
+              <StatusBarMemorySetting settings={settings} updateSettings={updateSettings} />
+            ) : null}
+          </Fragment>
         )
       })}
       <AntigravityUsageDisclaimerDialog
