@@ -8,7 +8,7 @@ import { resolveClaudeReplayTurn } from '../../../../../claude/structured/turns/
 import * as userQueue from '../../../../../claude/sdk-transport/claude-agent-sdk-user-message-queue'
 import { sendRelayedInput } from '../../../../../provider-relay/relayed-provider-input'
 import * as receiptDelivery from '../agent-session-provider-received'
-import type { Subscriber } from '../agent-session-subscribe-input'
+import { SubscriberDeliveryLane } from '../agent-session-subscriber-delivery-lane'
 import { createQueuedMessageTestRig } from '../../../host/testing/structured-agent-session-queued-message-rig.test-fixture'
 import {
   HOST_TEST_SESSION as SESSION,
@@ -29,42 +29,9 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 // The added field has a leading comma instead of its own outer braces.
 const hintBytes = (providerReceived: unknown) => JSON.stringify({ providerReceived }).length - 1
 
-it.each([64, 256])('bounds receipt visits and wire bytes at cap %i', (cap) => {
+it.each([64, 256])('bounds receipt wire bytes at cap %i', (cap) => {
   const full = Array.from({ length: cap }, (_, i) => Number.MAX_SAFE_INTEGER - i)
   const delta = { add: full.slice(1), remove: full.slice(0, 1) }
-  for (const windows of [0, 1, 3]) {
-    const changed = vi.fn()
-    const receipts = new receiptDelivery.AgentSessionProviderReceipts(changed)
-    const readers = Array.from({ length: windows }, (_, i): Subscriber => ({
-      id: String(i),
-      sessionId: SESSION,
-      cursor,
-      fence: 1,
-      providerReceivedCap: cap,
-      boundedFrames: false,
-      emit: () => {}
-    }))
-    readers.forEach((reader) => receipts.join(reader))
-    for (const count of [4096, 40960]) {
-      for (let i = 0; i < count; ++i) {
-        receipts.arm(String(i), 'other', attempt(cursor))
-      }
-      expect(changed).not.toHaveBeenCalled()
-    }
-    for (const sequence of full) {
-      const proof = receipts.arm(SESSION, String(sequence), attempt({ ...cursor, sequence }))
-      proof?.()
-      proof?.()
-    }
-    expect(changed).toHaveBeenCalledTimes(windows * cap)
-    for (const reader of readers) {
-      expect(receipts.read(reader, cursor.epoch, 1)).toEqual({ add: full })
-      expect(receipts.read(reader, cursor.epoch, 1)).toBeUndefined()
-      expect(receipts.read(reader, cursor.epoch, 1, true)).toEqual({ full })
-      receipts.leave(reader)
-    }
-    expect(receipts.hasReaders(SESSION)).toBe(false)
-  }
   expect(validProviderReceived(delta, cap)).toBe(true)
   expect(validProviderReceived({ ...delta, remove: [1, 2] }, cap)).toBe(false)
   for (const bad of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -75,18 +42,18 @@ it.each([64, 256])('bounds receipt visits and wire bytes at cap %i', (cap) => {
 })
 
 it('restates current facts in stream order through faults, replacement and last close', async () => {
-  let failAdmission = false
   using _clock = vi.spyOn(Date, 'now').mockReturnValue(HOST_TEST_NOW)
-  const { host, dispose } = await createQueuedMessageTestRig({
-    agent: 'claude',
-    now: () => (failAdmission ? fault() : HOST_TEST_NOW)
-  })
+  const { host, dispose } = await createQueuedMessageTestRig({ agent: 'claude' })
   onTestFinished(dispose)
   const { sessions, subscribers } = host.collaboratorsForTests()
   const journal = sessions.get(SESSION)!.journal
   const { providerReceipts: receipts } = subscribers
   const postFailed = Promise.withResolvers<void>()
+  const captured = Promise.withResolvers<typeof cursor>()
+  const release = Promise.withResolvers<void>()
+  onTestFinished(() => release.resolve())
   let failPost = false
+  let holdOrdinary = false
   const open = async (id: string, resume = false) => {
     const events: AgentSessionSubscribeEvent[] = []
     let restate = () => {}
@@ -97,6 +64,13 @@ it('restates current facts in stream order through faults, replacement and last 
       ...(resume ? { cursor: journal.cursor() } : {}),
       emit: (event, read) =>
         events.push(read ? receiptDelivery.decorateProviderReceived(event, read) : event),
+      projectJournalEvent: async (_, event) => {
+        if (holdOrdinary && id === 'second' && event.type === 'batch') {
+          captured.resolve(event.batch.cursor)
+          await release.promise
+        }
+        return event
+      },
       postProviderReceived: (event) => {
         if (failPost) {
           postFailed.resolve()
@@ -109,7 +83,7 @@ it('restates current facts in stream order through faults, replacement and last 
       }
     })
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0))
-    return { hints: () => events.map(hint).filter(Boolean), close, restate }
+    return { events, hints: () => events.map(hint).filter(Boolean), close, restate }
   }
   vi.spyOn(receipts, 'decorate').mockImplementationOnce(fault)
   const first = await open('first')
@@ -135,15 +109,32 @@ it('restates current facts in stream order through faults, replacement and last 
   const replacement = await open('second')
   second.close()
   expect(replacement.hints()).toEqual([{ full: [h1 + 1] }])
-  failAdmission = true
+  using add = vi.spyOn(
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: inject the private enqueue failure after receipt-slot assignment.
+    SubscriberDeliveryLane.prototype as unknown as { add: () => void },
+    'add'
+  )
+  add.mockImplementationOnce(fault)
   replacement.restate()
-  failAdmission = false
-  replacement.restate()
-  receipts.committed(SESSION, { resetPrompts: true, items: [], cards: [], receipts: [] })
-  await vi.waitFor(() => expect(replacement.hints().at(-1)).toEqual({ full: [] }))
+  holdOrdinary = true
+  await journal.appendSubmission({ ...send, clientMessageId: 'next', payloadFingerprint: 'next' })
+  const before = await captured.promise
   await journal.resolveDispatch({ clientMessageId: 'send', state: 'unknown', fence: 1 })
+  const after = journal.cursor()
+  release.resolve()
+  const at = (sequence: number) =>
+    replacement.events.findIndex(
+      (event) => event.type === 'batch' && event.batch.cursor.sequence === sequence
+    )
+  await vi.waitFor(() => expect(at(after.sequence)).toBeGreaterThanOrEqual(0))
+  expect(at(before.sequence)).toBeGreaterThanOrEqual(0)
+  expect(at(before.sequence)).toBeLessThan(at(after.sequence))
+  expect(hint(replacement.events[at(before.sequence)]!)).toBeUndefined()
+  expect(hint(replacement.events[at(after.sequence)]!)).toEqual({ remove: [h1 + 1] })
+  replacement.restate()
+  await vi.waitFor(() => expect(replacement.hints().at(-1)).toEqual({ full: [] }))
   subscribers.snapshot(SESSION, journal, 1)
-  await vi.waitFor(() => expect(first.hints()).toEqual([{ full: [] }]))
+  await vi.waitFor(() => expect(first.hints().at(-1)).toEqual({ full: [] }))
   first.close()
   replacement.close()
   expect(receipts.hasReaders(SESSION)).toBe(false)

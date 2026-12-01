@@ -36,10 +36,7 @@ export function waitForReplay(
 }
 
 export function forgetWaiter(session: ClaudeSession, waiter: ClaudeDispatchWaiter): void {
-  if (waiter.receiptActive) {
-    waiter.providerReceived = undefined
-    waiter.receiptActive = false
-  }
+  delete waiter.providerReceived
   const index = session.dispatchWaiters.indexOf(waiter)
   if (index !== -1) {
     session.dispatchWaiters.splice(index, 1)

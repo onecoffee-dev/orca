@@ -10,8 +10,8 @@ type Attempt = {
   current: () => boolean
   received?: true
 }
-type Reader = { adds: Set<Attempt>; removes: Set<number> }
-type Chat = { cap: number; readers: Map<Subscriber, Reader>; attempts: Map<string, Attempt> }
+export type ProviderReceiptReader = { adds: Set<Attempt>; removes: Map<number, AgentJournalCursor> }
+type Chat = { cap: number; readers: Set<Subscriber>; attempts: Map<string, Attempt> }
 
 export function decorateProviderReceived(
   event: AgentSessionSubscribeEvent,
@@ -40,13 +40,14 @@ export class AgentSessionProviderReceipts {
     if (!cap) {
       return
     }
-    const chat = this.chats.get(sessionId) ?? { cap, readers: new Map(), attempts: new Map() }
-    const removes = (subscriber.providerReceivedRemovals = new Set())
-    chat.readers.set(subscriber, { adds: new Set(), removes })
+    const chat = this.chats.get(sessionId) ?? { cap, readers: new Set(), attempts: new Map() }
+    subscriber.receiptReader = { adds: new Set(), removes: new Map() }
+    chat.readers.add(subscriber)
     this.chats.set(sessionId, chat)
   }
 
   leave(subscriber: Subscriber): void {
+    subscriber.receiptReader = undefined
     const chat = this.chats.get(subscriber.sessionId)
     if (chat?.readers.delete(subscriber) && chat.readers.size === 0) {
       this.chats.delete(subscriber.sessionId)
@@ -65,14 +66,14 @@ export class AgentSessionProviderReceipts {
         return
       }
       attempt.received = true
-      for (const [subscriber, reader] of owner.readers) {
-        reader.adds.add(attempt)
+      for (const subscriber of owner.readers) {
+        subscriber.receiptReader?.adds.add(attempt)
         this.changed(subscriber)
       }
     }
   }
 
-  committed(id: string, change: JournalWriterPublication): void {
+  committed(id: string, change: JournalWriterPublication, position: AgentJournalCursor): void {
     const chat = this.chats.get(id)
     if (!chat) {
       return
@@ -83,18 +84,17 @@ export class AgentSessionProviderReceipts {
       if (!attempt?.received) {
         return
       }
-      const sequence = attempt.cursor.sequence
-      for (const reader of chat.readers.values()) {
-        if (!reader.adds.delete(attempt) && reader.removes.size < chat.cap) {
-          reader.removes.add(sequence)
+      for (const { receiptReader: reader } of chat.readers) {
+        if (reader && !reader.adds.delete(attempt) && reader.removes.size < chat.cap) {
+          reader.removes.set(attempt.cursor.sequence, position)
         }
       }
     }
     if (change.resetPrompts) {
       chat.attempts.clear()
-      for (const reader of chat.readers.values()) {
-        reader.adds.clear()
-        reader.removes.clear()
+      for (const { receiptReader } of chat.readers) {
+        receiptReader?.adds.clear()
+        receiptReader?.removes.clear()
       }
     }
     change.promptDispatches?.forEach((row) => remove(row.clientMessageId))
@@ -103,7 +103,7 @@ export class AgentSessionProviderReceipts {
 
   read(subscriber: Subscriber, epoch: string, fence: number, full = false) {
     const chat = this.chats.get(subscriber.sessionId)
-    const reader = chat?.readers.get(subscriber)
+    const reader = subscriber.receiptReader
     if (!reader || !chat) {
       return
     }
@@ -125,11 +125,17 @@ export class AgentSessionProviderReceipts {
     if (event.type === 'snapshot') {
       return this.read(subscriber, event.page.epoch, event.fence, true)
     }
-    const pending = subscriber.providerReceivedRemovals
+    const pending = subscriber.receiptReader?.removes
     if (event.type === 'batch' && event.hostNow !== undefined && pending?.size) {
-      const remove = [...pending]
-      pending.clear()
-      return { remove }
+      const { cursor } = event.batch
+      const remove: number[] = []
+      for (const [key, position] of pending) {
+        if (cursor.epoch === position.epoch && cursor.sequence >= position.sequence) {
+          pending.delete(key)
+          remove.push(key)
+        }
+      }
+      return remove.length ? { remove } : undefined
     }
     return undefined
   }

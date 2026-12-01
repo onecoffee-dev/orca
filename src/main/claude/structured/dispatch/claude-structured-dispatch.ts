@@ -181,11 +181,7 @@ export async function dispatchClaudeTurn(
     if (providerReceipt && !previouslyUsed) {
       providerReceipt.claudeUuidUsed = true
       const { waiter } = replay
-      const received = providerReceipt.arm(() => waiter.receiptActive === true)
-      if (received) {
-        waiter.receiptActive = true
-        waiter.providerReceived = received
-      }
+      waiter.providerReceived = providerReceipt.arm(() => waiter.providerReceived !== undefined)
     }
     return replay
   }

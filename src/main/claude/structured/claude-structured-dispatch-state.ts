@@ -23,8 +23,7 @@ export type ClaudeDispatchWaiter = {
   clientMessageId: string | null
   /** Client uuid echoed by Claude so a replay is tied to its own dispatch. */
   sentUuid: string
-  providerReceived?: (() => void) | undefined
-  receiptActive?: boolean
+  providerReceived?: (() => void) | null
   /** Sequence used to identify the latest pending dispatch for control ownership. */
   dispatchSequence: number
   /** Host submission instant owned by this exact dispatch. */

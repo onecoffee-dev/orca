@@ -93,6 +93,7 @@ export class SubscriberDeliveryLane {
       this.add(this.waitingReceipt)
     } catch {
       // Admission of an optional receipt cannot fail the ordered work around it.
+      this.waitingReceipt = undefined
     }
   }
 

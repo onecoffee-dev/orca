@@ -46,7 +46,7 @@ export function observeClaudeCommandLifecycle(
   const state = message.state
   const received = waiter.providerReceived
   if (current && received && !waiter.retired && (state === 'queued' || state === 'started')) {
-    waiter.providerReceived = undefined
+    waiter.providerReceived = null
     received()
   }
   if (state === 'started' || (state === 'queued' && waiter.commandLifecycle !== 'started')) {
