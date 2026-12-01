@@ -14,6 +14,7 @@ import {
   type StoreDomainOperations
 } from './store-domain-composition'
 import type { PersistedState } from '../../../shared/orca-profiles/persisted-state-types'
+import type { AutomationRun } from '../../../shared/automations/history/automation-run'
 import type { ExecutionHostId } from '../../../shared/execution-host/execution-host'
 import type { WorktreeMeta } from '../../../shared/worktree/meta-types'
 import { peekWorktreeMetaForHost as peekWorktreeMetaForHostOperation } from './worktree-metadata/worktree-identity-metadata'
@@ -185,6 +186,10 @@ export class Store {
 
   getProfileStorageDirectory(): string {
     return dirname(this.runtime.dataFile)
+  }
+
+  getAutomationRun(runId: string): AutomationRun | null {
+    return this.runtime.automationRunLookup.getAutomationRun(runId)
   }
 
   /** Accept secret retention only after the export commits, preserving sealed fallback on failed migration. */
