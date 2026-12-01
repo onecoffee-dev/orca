@@ -81,7 +81,7 @@ export const STRUCTURED_AGENT_SESSION_SUBSCRIBE_METHOD = defineStreamingMethod({
         const post = providerReceived
           ? (frame: typeof event) => emitFrame(decorateProviderReceived(frame, providerReceived))
           : emitFrame
-        return appends ? appends(projected, post) : post(projected)
+        return appends ? appends.withPost(projected, post) : post(projected)
       },
       end: (cause) => {
         if (stream.isClosed()) {

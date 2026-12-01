@@ -35,11 +35,8 @@ export class AgentSessionProviderReceipts {
 
   hasReaders = (id: string): boolean => this.chats.has(id)
 
-  join(subscriber: Subscriber): void {
-    const { providerReceivedCap: cap, sessionId } = subscriber
-    if (!cap) {
-      return
-    }
+  join(subscriber: Subscriber, cap: number): void {
+    const { sessionId } = subscriber
     const chat = this.chats.get(sessionId) ?? { cap, readers: new Set(), attempts: new Map() }
     subscriber.receiptReader = { adds: new Set(), removes: new Map() }
     chat.readers.add(subscriber)

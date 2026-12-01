@@ -57,7 +57,6 @@ export type AgentSessionSubscriberEmit = (
 export type Subscriber = {
   id: string
   emit: AgentSessionSubscriberEmit
-  providerReceivedCap?: number
   receiptReader?: ProviderReceiptReader
   postProviderReceived?: (event: AgentSessionSubscribeEvent) => void
   end?: (cause: unknown) => void

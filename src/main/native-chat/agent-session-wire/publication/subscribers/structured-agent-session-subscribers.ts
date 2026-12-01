@@ -94,11 +94,11 @@ export class AgentSessionSubscribers {
   open(
     input: AgentSessionSubscribeInput & { journal: AgentSessionJournal; fence: number }
   ): () => void {
-    const { journal, ...fields } = input
+    const { journal, providerReceivedCap: cap, ...fields } = input
     const liveCursor = journal.cursor()
     const subscriber: Subscriber = {
       ...fields,
-      emit: fields.providerReceivedCap
+      emit: cap
         ? (event) => fields.emit(event, () => this.providerReceipts.decorate(subscriber, event))
         : fields.emit,
       readForkMarker: () => this.hooks.readForkMarker?.(fields.sessionId),
@@ -109,7 +109,9 @@ export class AgentSessionSubscribers {
     }
     const session = this.bySession.get(input.sessionId) ?? new Map<string, Subscriber>()
     subscriber.stopped = this.lanes.of(subscriber).stopped
-    this.providerReceipts.join(subscriber)
+    if (cap) {
+      this.providerReceipts.join(subscriber, cap)
+    }
     const replaced = session.get(input.id)
     if (replaced) {
       this.lanes.clear(replaced)
