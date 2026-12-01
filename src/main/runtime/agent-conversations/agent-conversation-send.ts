@@ -58,6 +58,16 @@ export async function sendToAgentConversation(
     if (agentSessionSendBodyFingerprint(sessionId, body) !== resumed.chat.fingerprint) {
       throw unknownOutcome(mutation.requestId)
     }
+    const epoch = await currentConversationEpoch(host, sessionId, resumed.chat.operationId)
+    if (epoch !== resumed.chat.epoch) {
+      const result: AgentSendResult = {
+        status: 'refused',
+        code: CODES.fenced,
+        message: `Agent ${resumed.orcaSessionId}'s conversation was rewound or replaced before this send was replayed.`
+      }
+      record(result)
+      return result
+    }
   } else {
     checkpoint(target)
   }
@@ -156,13 +166,7 @@ async function admitTarget(
   const host = await requireInstalledStructuredHost(ctx, sessionId)
   // Minted here on this host's clock: the chat admits only its own `<ms>-<hex>` operation shape.
   const operationId = mintAgentSessionOperationId(Date.now())
-  const window = await (
-    await host.journalReads(sessionId)
-  ).operationWindow({
-    operationIds: [operationId],
-    throughAnchoredTurns: true,
-    withoutToolOutput: true
-  })
+  const epoch = await currentConversationEpoch(host, sessionId, operationId)
   return {
     v: 1,
     kind: 'chat',
@@ -171,10 +175,25 @@ async function admitTarget(
       sessionId,
       operationId,
       fingerprint: agentSessionSendBodyFingerprint(sessionId, body),
-      epoch: window.snapshot.cursor.epoch,
+      epoch,
       fence: host.deps.store.requireWritableRecord(sessionId).lease.runtimeFence
     }
   }
+}
+
+async function currentConversationEpoch(
+  host: Awaited<ReturnType<typeof requireInstalledStructuredHost>>,
+  sessionId: string,
+  operationId: string
+): Promise<string> {
+  const window = await (
+    await host.journalReads(sessionId)
+  ).operationWindow({
+    operationIds: [operationId],
+    throughAnchoredTurns: true,
+    withoutToolOutput: true
+  })
+  return window.snapshot.cursor.epoch
 }
 
 function receiptOf(
